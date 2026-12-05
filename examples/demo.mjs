@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import Database from 'better-sqlite3';
 import { recall, MEMORY_HEADER } from './recall.js';
 import { saveEntity, matchEntities, formatEntities, markGiven } from './entities.js';
+import { herLine, formatHerLine, sourceConversation } from './source.js';
 
 const db = new Database(':memory:');
 db.exec(fs.readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
@@ -21,6 +22,14 @@ const memories = [
 for (const [id, content, at] of memories) db.prepare('INSERT INTO memory(id, content, created_at) VALUES(?,?,?)').run(id, content, at);
 db.prepare("UPDATE memory SET status='retired' WHERE id='m5'").run();
 const vectors = memories.map(([id, , , v]) => ({ id, vector: v }));
+// The chat m1 was written from (memory_evidence says which rows), so recall can show her words.
+const chat = db.prepare('INSERT INTO chats(sender, content, created_at) VALUES(?,?,?)');
+const at = '2026-09-03 10:0';
+const c1 = chat.run('ai', '晚上想吃什么？我来点', at + '0:00').lastInsertRowid;
+const c2 = chat.run('user', '随便！但是别放香菜和葱 我是真的一口都不碰', at + '1:00').lastInsertRowid;
+const c3 = chat.run('ai', '记住了，香菜和葱都不要。', at + '1:30').lastInsertRowid;
+const c4 = chat.run('user', '嗯嗯', at + '2:00').lastInsertRowid;
+for (const [i, id] of [c2, c3, c4].entries()) db.prepare('INSERT INTO memory_evidence(memory_id, chat_id, evidence_order) VALUES(?,?,?)').run('m1', id, i);
 db.prepare("INSERT INTO chats(sender, content, img_desc, created_at) VALUES('user', '[img]/photos/cat.jpg', '一只橘猫趴在窗台上晒太阳', '2026-10-04 03:00:00')").run();
 saveEntity(db, { name: '小鹿', aliases: ['鹿鹿'], kind: 'person', note: '米娅的大学室友，常一起去图书馆', status: 'active' });
 
@@ -52,9 +61,14 @@ for (const line of lines) {
   const entities = matchEntities(db, line, { now });
   markGiven(db, entities, now);
   const r = await recall(db, line, { askJson: fakeAskJson, embed: fakeEmbed, vectors, now });
-  const memoryBlock = r.items.length ? `${MEMORY_HEADER}\n- ${r.items[0].content}` : '';
+  const said = r.items.length ? formatHerLine(herLine(db, r.items[0].id)) : '';
+  const memoryBlock = r.items.length ? `${MEMORY_HEADER}\n- ${r.items[0].content}${said ? `\n  ${said}` : ''}` : '';
   console.log(`\n她说：${line}`);
   console.log(`  路由：${r.reason}${r.route.date ? `，日期 ${r.route.date.from}${r.route.date.fallback ? '（窗口里没有，退回全部）' : ''}` : ''}，关键词 ${JSON.stringify(r.route.keywords)}`);
   const injected = [formatEntities(entities), memoryBlock].filter(Boolean).join('\n\n');
   console.log(injected ? injected.replace(/^/gm, '  │ ') : '  （这一轮不给记忆）');
 }
+
+// 阿澈 wants the details: memory_lookup with original=true reads the chat back.
+console.log('\n阿澈自己翻（original=true），m1 当时那段聊天：');
+console.log((sourceConversation(db, 'm1') || ['（没有留下当时的聊天）']).map(l => '  │ ' + l).join('\n'));

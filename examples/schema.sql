@@ -22,6 +22,20 @@ CREATE TABLE IF NOT EXISTS chats (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Which chat rows a memory was written from (filled by whatever writes memories).
+-- Lets recall show HER words next to the summary, and lets the AI read the chat back.
+CREATE TABLE IF NOT EXISTS memory_evidence (
+  memory_id TEXT NOT NULL,
+  chat_id INTEGER NOT NULL,
+  evidence_order INTEGER NOT NULL DEFAULT 0
+);
+
+-- The memory a reply was handed, for the app's small 「remembered」 tag.
+CREATE TABLE IF NOT EXISTS chat_recall (
+  chat_id INTEGER PRIMARY KEY,                -- the AI's reply row
+  memory_ids TEXT NOT NULL                    -- JSON list
+);
+
 CREATE TABLE IF NOT EXISTS diary (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   date TEXT NOT NULL,                         -- YYYY-MM-DD
