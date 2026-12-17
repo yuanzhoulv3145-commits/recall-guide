@@ -102,3 +102,43 @@ export function markReplyRecall(db, replyChatId, memoryIds) {
   db.prepare('INSERT OR REPLACE INTO chat_recall(chat_id, memory_ids) VALUES(?, ?)').run(replyChatId, JSON.stringify(ids));
   return true;
 }
+
+// 「verbatim=true」 (2026-12): search raw chat directly for exact words or shop names
+// that were never extracted into the memory table. Prioritizes her lines and returns
+// a few surrounding lines for context.
+export function verbatimChatSearch(db, query, { dateFrom = null, dateTo = null, limit = 3, names = { user: '米娅', ai: '阿澈' }, limits = SOURCE_LIMITS } = {}) {
+  const ts = [...new Set(String(query || '').split(/[\s,，、。；;：:！!？?“”"'（）()]+/).filter(t => [...t].length >= 2))].slice(0, 5);
+  if (!ts.length) return [];
+  const dayCol = "substr(replace(created_at,'T',' '),1,10)";
+  const win = dateFrom ? [dateFrom, dateTo || dateFrom] : null;
+  const rows = db.prepare(`SELECT id, sender, content, created_at FROM chats
+    WHERE content NOT LIKE '[img]%' AND content NOT LIKE '[sticker]%'
+      ${win ? `AND ${dayCol} BETWEEN ? AND ?` : ''}
+      AND (${ts.map(() => 'content LIKE ?').join(' OR ')})
+    ORDER BY CASE WHEN sender='user' THEN 0 ELSE 1 END, id DESC LIMIT 20`)
+    .all(...(win || []), ...ts.map(t => `%${t}%`));
+  const pick = 'SELECT id, sender, content, created_at FROM chats';
+  const out = [];
+  const usedIds = new Set();
+  for (const hit of rows) {
+    if (out.length >= limit) break;
+    if (usedIds.has(hit.id)) continue;
+    const around = [
+      ...db.prepare(`${pick} WHERE id < ? ORDER BY id DESC LIMIT 2`).all(hit.id).reverse(),
+      hit,
+      ...db.prepare(`${pick} WHERE id > ? ORDER BY id ASC LIMIT 2`).all(hit.id),
+    ];
+    around.forEach(r => usedIds.add(r.id));
+    const lines = [];
+    let lastDay = '';
+    for (const r of around) {
+      const text = rowText(r.content);
+      if (!text) continue;
+      const w = when(r.created_at);
+      lines.push(`${w && w.day !== lastDay ? `${w.day} ` : ''}${w?.time || ''} ${names[r.sender] || r.sender}：${clip(text, limits.lineChars)}`.trim());
+      if (w) lastDay = w.day;
+    }
+    if (lines.length) out.push({ date: String(hit.created_at || '').slice(0, 10), lines });
+  }
+  return out;
+}
